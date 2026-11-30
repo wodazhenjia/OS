@@ -97,6 +97,8 @@ public class MainFrame extends JFrame {
 
     private final JLabel speedValue = new JLabel("  —  ");
     private JSlider speedSlider;   // 在 buildSouth() 里创建，菜单"调整时间单位长度"也用它
+    private final java.util.EnumMap<MemoryManager.Fit, javax.swing.JRadioButtonMenuItem> fitMenuItems =
+            new java.util.EnumMap<>(MemoryManager.Fit.class);
 
     private Kernel.Snapshot last;
     /** 内核线程只允许停止一次（windowClosed 与“退出”都会调用）。 */
@@ -106,7 +108,7 @@ public class MainFrame extends JFrame {
     private boolean refreshBroken;
 
     public MainFrame(Kernel kernel) {
-        super("SimOS —— 模拟操作系统（题目六原型）");
+        super("SimOS —— 模拟操作系统（题目六）");
         this.kernel = kernel;
 
         // 关窗不再直接 DISPOSE：先确认，再走统一的退出路径
@@ -248,16 +250,17 @@ public class MainFrame extends JFrame {
         sim.add(quit);
 
         JMenu fit = new JMenu("存储管理算法");
+        javax.swing.ButtonGroup fitGroup = new javax.swing.ButtonGroup();
+        MemoryManager.Fit currentFit = kernel.memoryFit();
         for (MemoryManager.Fit f : MemoryManager.Fit.values()) {
-            JMenuItem it = new JMenuItem(switch (f) {
-                case FIRST -> "首次适应 (First Fit)";
-                case NEXT -> "下次适应 (Next Fit)";
-                case BEST -> "最佳适配 (Best Fit)";
-            });
+            javax.swing.JRadioButtonMenuItem it = new javax.swing.JRadioButtonMenuItem(fitLabel(f), f == currentFit);
             it.addActionListener(e -> {
                 kernel.setMemoryFit(f);
                 appendLog("存储管理算法切换为：" + it.getText());
+                refreshSafely();
             });
+            fitGroup.add(it);
+            fitMenuItems.put(f, it);
             fit.add(it);
         }
 
@@ -266,7 +269,7 @@ public class MainFrame extends JFrame {
         cmd.addActionListener(e -> JOptionPane.showMessageDialog(this, Kernel.helpText(), "命令用法", JOptionPane.INFORMATION_MESSAGE));
         JMenuItem about = new JMenuItem("关于 / 设计说明");
         about.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "SimOS —— 《操作系统分析与设计实习》题目六 模拟操作系统实现（原型）\n\n"
+                "SimOS —— 《操作系统分析与设计实习》题目六 模拟操作系统实现\n\n"
                         + "指令集（每条指令 1 字节）：\n"
                         + "  0x00-0x63  x=?   赋值，立即数 0~99\n"
                         + "  0x64       x++   x 加 1\n"
@@ -499,10 +502,7 @@ public class MainFrame extends JFrame {
         Kernel.CommandResult r = kernel.exec(line);
         appendLog("$ " + line);
         if (!r.message().isEmpty()) {
-            appendLog(r.message());
-        }
-        if (!r.ok()) {
-            appendLog("[失败] " + r.message());
+            appendLog(r.ok() ? r.message() : "[失败] " + r.message());
         }
         refreshSafely();
     }
@@ -645,7 +645,11 @@ public class MainFrame extends JFrame {
     }
 
     private void render(Kernel.Snapshot s) {
-        cmdField.setToolTipText("当前分区与目录：" + kernel.location());
+        cmdField.setToolTipText("当前分区与目录：" + s.location());
+        javax.swing.JRadioButtonMenuItem fitItem = fitMenuItems.get(s.memoryFit());
+        if (fitItem != null && !fitItem.isSelected()) {
+            fitItem.setSelected(true);
+        }
         clockValue.setText(String.valueOf(s.systemClock()));
         updateSpeedText();
         Kernel.PcbView running = s.pcbs().stream().filter(p -> "运行".equals(p.state())).findFirst().orElse(null);
@@ -714,32 +718,41 @@ public class MainFrame extends JFrame {
 
     private static String formatDevices(Kernel.Snapshot s) {
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("%-4s %-6s %-8s %-8s %s%n", "设备", "状态", "占用进程", "剩余", "说明"));
+        sb.append(String.format("%-5s %-7s %-9s %s%n", "设备", "状态", "占用进程", "剩余"));
         for (Kernel.DevView d : s.deviceViews()) {
-            sb.append(String.format("%-5s %-7s %-9s %-9s%n",
+            sb.append(String.format("%-5s %-7s %-9s %s%n",
                     d.name(), d.owner() < 0 ? "空闲" : "占用",
                     d.owner() < 0 ? "—" : "P" + d.owner(),
-                    d.owner() < 0 ? "—" : d.remaining()));
+                    d.owner() < 0 ? "—" : d.remaining() + " 单位"));
         }
         for (Kernel.DevWaitView w : s.deviceWaitViews()) {
             sb.append(String.format("等待队列 %s：%s（共 %d 个，忙 %d）%n",
-                    w.type(), w.waiting().isEmpty() ? "无" : w.waiting(), w.total(), w.busy()));
+                    w.type(), w.waiting().isEmpty() ? "无" : formatIds(w.waiting()), w.total(), w.busy()));
         }
         return sb.toString();
     }
 
+    private static String fitLabel(MemoryManager.Fit fit) {
+        return switch (fit) {
+            case FIRST -> "首次适应 (First Fit)";
+            case NEXT -> "下次适应 (Next Fit)";
+            case BEST -> "最佳适配 (Best Fit)";
+        };
+    }
+
     private static String formatMemory(Kernel.Snapshot s) {
         StringBuilder sb = new StringBuilder();
-        sb.append("用户区 512 字节，空闲 ").append(s.memoryFree()).append(" 字节\n");
+        sb.append("用户区 512 字节，空闲 ").append(s.memoryFree())
+                .append(" 字节（").append(fitLabel(s.memoryFit())).append("）\n");
         for (MemoryManager.Partition p : s.memoryPartitions()) {
             sb.append("  ").append(p).append('\n');
         }
         return sb.toString();
     }
 
-    private String formatDisk(Kernel.Snapshot s) {
-        return "当前位置：" + kernel.location() + "\n当前分区：" + kernel.disk().blockCount()
-                + " 块，物理起点 " + kernel.disk().firstBlock() + "\n" + String.format("""
+    private static String formatDisk(Kernel.Snapshot s) {
+        return "当前位置：" + s.location() + "\n当前分区：" + s.partitionBlockCount()
+                + " 块，物理起点 " + s.partitionFirstBlock() + "\n" + String.format("""
                         已用盘块：%d
                         空闲盘块：%d
                         数据区起始盘块：%d

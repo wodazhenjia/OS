@@ -6,11 +6,11 @@
 
     <groupId>cn.edu.scau.os</groupId>
     <artifactId>simos</artifactId>
-    <version>0.1.0-prototype</version>
+    <version>1.0.0</version>
     <packaging>jar</packaging>
 
     <name>SimOS</name>
-    <description>操作系统分析与设计实习 题目六：模拟操作系统实现（原型）</description>
+    <description>操作系统分析与设计实习 题目六：模拟操作系统实现</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>

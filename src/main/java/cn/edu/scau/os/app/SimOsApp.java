@@ -38,7 +38,7 @@ public final class SimOsApp {
         switch (mode) {
             case "--help", "-h" -> {
                 System.out.println("""
-                        SimOS —— 操作系统分析与设计实习 题目六：模拟操作系统实现（原型）
+                        SimOS —— 操作系统分析与设计实习 题目六：模拟操作系统实现
                         用法：
                           java -jar simos.jar                 启动图形界面
                           java -jar simos.jar --selftest [N]  无界面自检，N 为推进的时间单位数（默认 400）

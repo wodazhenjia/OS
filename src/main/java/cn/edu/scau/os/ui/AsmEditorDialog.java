@@ -5,11 +5,13 @@ import cn.edu.scau.os.disk.FileEntry;
 import cn.edu.scau.os.instruction.Assembler;
 import cn.edu.scau.os.kernel.Kernel;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -20,6 +22,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -30,6 +33,10 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Frame;
 import java.awt.GridLayout;
+import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -173,8 +180,40 @@ public class AsmEditorDialog extends JDialog implements DocumentListener {
         setLocationRelativeTo(owner);
         sourceArea.getDocument().addDocumentListener(this);
         sourceDirty = false;
+        installShortcuts();
         updateSourceFileLabel();
         doCompile();
+    }
+
+    private void installShortcuts() {
+        var inputMap = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        var actionMap = getRootPane().getActionMap();
+        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_B, InputEvent.CTRL_DOWN_MASK), "asm.compile");
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK), "asm.save");
+        if (menuMask != InputEvent.CTRL_DOWN_MASK) {
+            inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_B, menuMask), "asm.compile");
+            inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_S, menuMask), "asm.save");
+        }
+        actionMap.put("asm.compile", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                compileAndLog();
+            }
+        });
+        actionMap.put("asm.save", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                doSave();
+            }
+        });
+    }
+
+    private void compileAndLog() {
+        doCompile();
+        appendLog(lastResult != null && lastResult.ok()
+                ? "汇编编辑器：编译通过"
+                : "汇编编辑器：编译失败，共 " + (lastResult == null ? 0 : lastResult.errors().size()) + " 条错误");
     }
 
     // ==================================================================
@@ -245,12 +284,7 @@ public class AsmEditorDialog extends JDialog implements DocumentListener {
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         JButton compile = new JButton("编译（Ctrl+B）");
-        compile.addActionListener(e -> {
-            doCompile();
-            appendLog(lastResult != null && lastResult.ok()
-                    ? "汇编编辑器：编译通过"
-                    : "汇编编辑器：编译失败，共 " + (lastResult == null ? 0 : lastResult.errors().size()) + " 条错误");
-        });
+        compile.addActionListener(e -> compileAndLog());
         JButton save = new JButton("编译并保存为 .e（Ctrl+S）");
         save.addActionListener(e -> doSave());
         JButton close = new JButton("关闭");

@@ -7,8 +7,8 @@ rem    run.bat                编译并启动图形界面
 rem    run.bat selftest [N]   编译并运行无界面自检（N 默认 600）
 rem    run.bat build          只编译打包，不运行
 rem    run.bat test           运行要求、健壮性、目录树、滚动与文件命令回归测试
-rem  需要完整 JDK 21：JAVA_HOME 指向低版本时会自动回退到
-rem  %USERPROFILE%\.jdks\ms-21.0.11，再回退到 PATH 上的 javac。
+rem  需要完整 JDK 21：JAVA_HOME 指向低版本或不完整时会自动扫描
+rem  %USERPROFILE%\.jdks\*，再回退到 PATH（要求 java/javac/jar 齐全）。
 rem ============================================================
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
@@ -26,7 +26,11 @@ set "JAR=jar"
 set "FOUND_VERSION="
 
 call :probe_jdk "%JAVA_HOME%"
-if not defined JDK_HOME call :probe_jdk "%USERPROFILE%\.jdks\ms-21.0.11"
+if not defined JDK_HOME if exist "%USERPROFILE%\.jdks" (
+    for /f "delims=" %%d in ('dir /b /ad /o-n "%USERPROFILE%\.jdks" 2^>nul') do (
+        if not defined JDK_HOME call :probe_jdk "%USERPROFILE%\.jdks\%%d"
+    )
+)
 if not defined JDK_HOME call :probe_path
 
 if not defined JDK_HOME (
@@ -91,15 +95,15 @@ if /i "%~1"=="test" (
     )
     "%JAVAC%" --release 21 -encoding UTF-8 -cp "target\classes" -d "target\test-classes" "@target\test-sources.txt"
     if errorlevel 1 exit /b 1
-    "%JAVA%" -Dstdout.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.RequirementsRegressionTest
+    "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.RequirementsRegressionTest
     if errorlevel 1 exit /b 1
-    "%JAVA%" -Dstdout.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.RobustnessRegressionTest
+    "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.RobustnessRegressionTest
     if errorlevel 1 exit /b 1
-    "%JAVA%" -Dstdout.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.ui.DirectoryTreeRegressionTest
+    "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.ui.DirectoryTreeRegressionTest
     if errorlevel 1 exit /b 1
-    "%JAVA%" -Dstdout.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.ui.TextAreaScrollRegressionTest
+    "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.ui.TextAreaScrollRegressionTest
     if errorlevel 1 exit /b 1
-    "%JAVA%" -Dstdout.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.FileCommandRegressionTest
+    "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -cp "target\classes;target\test-classes" cn.edu.scau.os.FileCommandRegressionTest
     if errorlevel 1 exit /b 1
     exit /b 0
 )
@@ -116,6 +120,8 @@ rem ============================================================
 set "CAND=%~1"
 if "%CAND%"=="" goto :eof
 if not exist "%CAND%\bin\javac.exe" goto :eof
+if not exist "%CAND%\bin\java.exe" goto :eof
+if not exist "%CAND%\bin\jar.exe" goto :eof
 call :read_version "%CAND%\bin\javac.exe"
 if not defined MAJOR goto :eof
 if %MAJOR% LSS 21 goto :eof
@@ -127,6 +133,8 @@ goto :eof
 
 :probe_path
 where javac >nul 2>nul || goto :eof
+where java >nul 2>nul || goto :eof
+where jar >nul 2>nul || goto :eof
 call :read_version "javac"
 if not defined MAJOR goto :eof
 if %MAJOR% LSS 21 goto :eof

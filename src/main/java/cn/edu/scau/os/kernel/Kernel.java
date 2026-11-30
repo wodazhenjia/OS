@@ -129,6 +129,9 @@ public class Kernel implements CPU.Host {
     public void setMemoryFit(MemoryManager.Fit fit) {
         synchronized (lock) { memory.setFit(fit); }
     }
+    public MemoryManager.Fit memoryFit() {
+        synchronized (lock) { return memory.fit(); }
+    }
 
     // ==================================================================
     // 初始化
@@ -625,12 +628,16 @@ public class Kernel implements CPU.Host {
                            List<MemoryManager.Partition> memoryPartitions,
                            int[] memoryOwners,
                            int memoryFree,
+                           MemoryManager.Fit memoryFit,
                            List<DevView> deviceViews,
                            List<DevWaitView> deviceWaitViews,
                            List<FileSystem.DirNode> rootChildren,
                            int[] fat,
                            int usedBlocks,
                            int freeBlocks,
+                           String location,
+                           int partitionFirstBlock,
+                           int partitionBlockCount,
                            List<String> logLines,
                            List<String> results,
                            String runningInfo,
@@ -703,8 +710,9 @@ public class Kernel implements CPU.Host {
 
             return new Snapshot((int) cpu.tick(), systemClock, pcbs,
                     scheduler.readyQueue(), scheduler.blockedQueue(), scheduler.freeQueue(),
-                    memory.partitions(), owners, memory.freeBytes(),
+                    memory.partitions(), owners, memory.freeBytes(), memory.fit(),
                     dv, dwv, tree, fatSnap, fs.usedBlocks(), freeBlocks,
+                    partitions.activeName() + ":" + currentDirectory, disk.firstBlock(), disk.blockCount(),
                     logLines(120), results(),
                     runningInfo, cpu.lastInstruction(), cpu.lastEvent(), dirtyNote);
         }

@@ -25,7 +25,7 @@ run.bat selftest [N]
 run.bat test
 ```
 
-脚本优先使用 `JAVA_HOME`，macOS会查找已安装JDK，否则使用PATH。Windows会依次探测 `JAVA_HOME`、`%USERPROFILE%\.jdks\ms-21.0.11` 和 `PATH`，取第一个 javac ≥ 21 的 JDK；都不满足时直接提示需要 JDK 21，不会把低版本 JDK 的报错误当成“找不到源文件”。需要完整JDK中的java、javac和jar。
+脚本优先使用 `JAVA_HOME`，macOS会查找已安装JDK，否则使用PATH。Windows会依次探测 `JAVA_HOME`、`%USERPROFILE%\.jdks\*` 和 `PATH`，取第一个 java/javac/jar 齐全且 javac ≥ 21 的完整 JDK；都不满足时直接提示需要 JDK 21，不会把低版本或不完整 JDK 的报错误当成“找不到源文件”。需要完整JDK中的java、javac和jar。
 
 打包后可运行 `java -jar target/simos.jar`。基础自检与新增回归测试使用临时磁盘，**不会格式化项目中的真实模拟磁盘**。测试进程失败返回非零退出状态。
 

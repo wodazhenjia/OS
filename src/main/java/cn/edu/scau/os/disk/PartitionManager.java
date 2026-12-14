@@ -69,6 +69,10 @@ public final class PartitionManager {
                 .append("\n当前分区已用数据块：").append(fs.usedBlocks()).toString();
     }
 
+    /**
+     * 创建新分区（至少 6 块，含 4 块 FAT + 1 块根目录 + 至少 1 块数据区）。
+     * 优先复用未分配物理空洞；否则从当前分区空闲尾部划出，不搬迁已有文件，并格式化新分区。
+     */
     public void create(String label, int blocks) {
         String id = name(label);
         if (partitions.stream().anyMatch(p -> p.name().equals(id))) throw new IllegalArgumentException("分区已存在：" + id);
@@ -95,6 +99,7 @@ public final class PartitionManager {
         });
     }
 
+    /** 删除非当前活动分区并清零其物理盘块，释放的空间可被后续新建分区复用。 */
     public void delete(String label) {
         Partition removed = require(name(label));
         if (removed.name().equals(active)) throw new IllegalStateException("不能删除当前分区，请先切换到其他分区");
@@ -104,6 +109,7 @@ public final class PartitionManager {
         update(next, active, () -> { select(removed); disk.clear(); select(current); });
     }
 
+    /** 切换当前活动分区并加载该分区的独立 FAT 与目录结构。 */
     public void use(String label) {
         Partition selected = require(name(label));
         if (selected.name().equals(active)) return;

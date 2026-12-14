@@ -7,7 +7,7 @@ package cn.edu.scau.os.process;
  * 并明确"本模拟系统最多容纳 10 个进程控制块"，PCB 区用数组模拟。</p>
  *
  * <p>寄存器部分按指导书"用全局变量或数组模拟重要寄存器"的提示，直接放在 PCB 里，
-     * 现场保存/恢复由CPU寄存器与这些字段之间的拷贝实现。</p>
+ * 现场保存/恢复由 CPU 寄存器与这些字段之间的拷贝实现。</p>
  */
 public class PCB {
 
@@ -46,6 +46,7 @@ public class PCB {
     public int waitingDevice = -1;
     /** 距离新进程诞生还剩多少个时间单位（由 create 调度用）。 */
     public int arriveCountdown;
+    /** 进入阻塞态时的系统时钟，用于界面计算已等待时长；未阻塞时为 -1。 */
     public int blockedSince = -1;
 
     public void reset() {

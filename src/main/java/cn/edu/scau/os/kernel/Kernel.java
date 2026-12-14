@@ -220,6 +220,7 @@ public class Kernel implements CPU.Host {
     // CPU.Host 回调
     // ==================================================================
 
+    /** 随机到达新进程：开启自动到达且倒计时归零后，按 2~6 拍间隔从缓存的 .e 列表中随机挑一个创建。 */
     @Override
     public int onArrive() {
         if (!autoArrivals || --arriveCountdown > 0) {
@@ -250,6 +251,7 @@ public class Kernel implements CPU.Host {
     /** PCB 满日志去重标记。 */
     private boolean pcbFullNoted;
 
+    /** 时间片到中断处理：将当前用户进程放回就绪队列尾，并触发下一轮进程调度。 */
     @Override
     public void onTimeSliceExpired() {
         synchronized (lock) { onTimeSliceExpiredLocked(); }
@@ -266,6 +268,10 @@ public class Kernel implements CPU.Host {
         log("调度：P" + next + " 获得处理器");
     }
 
+    /**
+     * I/O 完成中断处理：释放已完成设备、唤醒原持有者进入就绪队列；
+     * 若同类设备有 FIFO 等待者，直接移交设备并让其继续阻塞直至自身 I/O 完成。
+     */
     @Override
     public void onIoComplete(List<DeviceManager.Device> finishedDevices) {
         synchronized (lock) {
@@ -287,6 +293,7 @@ public class Kernel implements CPU.Host {
         log("设备" + d.name() + "分配给等待者P" + next + "，继续阻塞直至I/O完成");
     }
 
+    /** 程序正常结束中断：记录最终输出 x，随后调用进程撤销原语回收资源并重新调度。 */
     @Override
     public void onProgramEnd(PCB p) {
         synchronized (lock) { onProgramEndLocked(p); }
@@ -308,6 +315,7 @@ public class Kernel implements CPU.Host {
     public void onIllegalInstruction(PCB p, int opcode) {
         log("非法指令：P" + p.pid + "遇到0x" + String.format("%02X", opcode));
     }
+    /** 进程异常处理（取指越界 / 非法指令）：记录异常原因并撤销进程回收资源。 */
     @Override
     public void onProcessFault(PCB p, String reason) {
         synchronized (lock) { onProcessFaultLocked(p, reason); }
@@ -326,6 +334,7 @@ public class Kernel implements CPU.Host {
         block(p.pid, BlockReason.DEVICE);
     }
 
+    /** 进程调度入口：保存上一进程现场、从就绪队列队头选出下一进程（队空则运行闲逛进程 P0）。 */
     @Override
     public int onSchedule() {
         synchronized (lock) { return onScheduleLocked(); }
@@ -362,7 +371,7 @@ public class Kernel implements CPU.Host {
         return run(pid);
     }
 
-    /** 恢复现场并投运某个进程。 */
+    /** 投运目标进程：置为运行态、重置完整时间片（6 拍）并恢复其 CPU 寄存器现场。 */
     private int run(int pid) {
         PCB p = scheduler.pcb(pid);
         if (p == null) {
@@ -463,8 +472,8 @@ public class Kernel implements CPU.Host {
     }
 
     /**
-     * 进程撤销原语。
-     * <p>三步：回收进程所占内存 → 回收进程控制块 → 在屏幕上显示进程执行结果。</p>
+     * 进程撤销原语：依次回收内存分区、清理设备队列并移交持有设备、归还 PCB、尝试唤醒等内存进程；
+     * 若撤销的是正在运行的进程，末尾立即触发重新调度。
      */
     public void destroy(int pid) {
         synchronized (lock) { destroyLocked(pid); }
@@ -542,7 +551,7 @@ public class Kernel implements CPU.Host {
         log("唤醒 P" + pid + "：置为就绪并链入就绪队列");
     }
 
-    /** 检查是否能把"等待内存"的进程装入内存（内存回收后调用）。 */
+    /** 内存回收后调用：按 PCB 编号遍历等待内存的进程，若当前连续空闲区足够则装入主存并唤醒。 */
     public void retryMemoryWaiters() {
         synchronized (lock) { retryMemoryWaitersLocked(); }
     }

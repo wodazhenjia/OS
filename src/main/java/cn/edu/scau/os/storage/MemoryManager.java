@@ -35,6 +35,14 @@ public class MemoryManager {
         Arrays.fill(userArea, (byte) 0);
         nextFitAddress = 0;
     }
+    /**
+     * 动态连续分区分配（不分页）：按当前适配算法从空闲区链表挑选空洞并按需切分。
+     * <ul>
+     *   <li>{@link Fit#FIRST} 首次适配：从低地址起取第一个容量足够的空闲区；</li>
+     *   <li>{@link Fit#NEXT} 下次适配：从上次分配结束地址 {@code nextFitAddress} 往后查找，必要时回绕；</li>
+     *   <li>{@link Fit#BEST} 最佳适配：扫描全部空闲区，选择能容纳请求的最小空洞。</li>
+     * </ul>
+     */
     public Partition allocate(int pid, int size) {
         if (pid < 0 || size <= 0 || size > USER_AREA_SIZE) throw new IllegalArgumentException("程序大小必须为1~512字节");
         if (partitionOf(pid) != null) throw new IllegalStateException("进程已有内存：" + pid);
@@ -57,6 +65,7 @@ public class MemoryManager {
             }
         }
         if (picked == null) throw new IllegalStateException("内存不足：无法为P" + pid + "分配" + size + "字节");
+        // 按需切分前/后剩余空闲区，并推进下次适配扫描指针。
         int index = partitions.indexOf(picked);
         int end = picked.start + picked.size;
         if (start > picked.start) {
@@ -67,17 +76,23 @@ public class MemoryManager {
         nextFitAddress = (start + size) % USER_AREA_SIZE;
         return picked;
     }
+
+    /** 将可执行文件机器码装入进程已分配的 512 字节用户区对应分区。 */
     public void load(int pid, byte[] image) {
         Partition p = partitionOf(pid);
         if (p == null || image.length != p.size) throw new IllegalArgumentException("程序与分区长度不一致");
         System.arraycopy(image, 0, userArea, p.start, image.length);
     }
+
+    /** 按逻辑偏移读取进程分区内的单字节指令；越界立即抛出存储保护异常。 */
     public int readByte(int pid, int logicalAddress) {
         Partition p = partitionOf(pid);
         if (p == null || logicalAddress < 0 || logicalAddress >= p.size)
             throw new IllegalStateException("存储保护：P" + pid + "取指越界，PC=" + logicalAddress);
         return userArea[p.start + logicalAddress] & 255;
     }
+
+    /** 回收进程占用的分区：先清零用户区对应字节（防止残留数据泄露），再合并相邻空闲区。 */
     public void free(int pid) {
         for (Partition p : partitions) {
             if (p.pid == pid) {
@@ -85,6 +100,7 @@ public class MemoryManager {
                 p.pid = -1;
             }
         }
+        // 扫描分区链表，将相邻的空闲分区合并为一个连续空闲块。
         var iterator = partitions.listIterator();
         Partition previous = null;
         while (iterator.hasNext()) {
@@ -95,6 +111,8 @@ public class MemoryManager {
             } else previous = current;
         }
     }
+
+    /** 基址/限长存储保护校验：确认物理访问区间完全落在该进程所属分区内。 */
     public boolean checkAccess(int pid, int address, int length) {
         Partition p = partitionOf(pid);
         return p != null && length > 0 && address >= p.start && (long) address + length <= p.start + p.size;

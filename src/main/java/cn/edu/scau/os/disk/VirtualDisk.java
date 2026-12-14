@@ -38,6 +38,7 @@ public class VirtualDisk {
             if (Files.size(file) != TOTAL_BYTES) throw new IllegalStateException("模拟磁盘长度错误：" + file);
         } catch (IOException e) { throw new UncheckedIOException(e); }
     }
+    /** 按逻辑盘块号读取单个 64 字节盘块（通过 FileChannel 定位到物理偏移，不整盘载入内存）。 */
     public byte[] readBlock(int blockNo) {
         checkBlock(blockNo);
         byte[] block = new byte[BLOCK_SIZE];
@@ -53,6 +54,8 @@ public class VirtualDisk {
             return block;
         } catch (IOException e) { throw new UncheckedIOException("读磁盘失败：" + file, e); }
     }
+
+    /** 将 64 字节缓冲写回指定逻辑盘块对应的物理位置。 */
     public void writeBlock(int blockNo, byte[] data) {
         checkBlock(blockNo);
         if (data.length != BLOCK_SIZE) throw new IllegalArgumentException("盘块必须为64字节");

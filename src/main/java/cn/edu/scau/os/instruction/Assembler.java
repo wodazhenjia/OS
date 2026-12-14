@@ -30,6 +30,7 @@ public final class Assembler {
         }
     }
 
+    /** 逐行汇编源文本：跳过空行与注释，生成单字节机器码、编译清单及按行号汇总的错误列表。 */
     public static Result assemble(String source) {
         List<String> listing = new ArrayList<>();
         List<String> errors = new ArrayList<>();

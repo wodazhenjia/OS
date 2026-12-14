@@ -52,6 +52,7 @@ public class CPU {
     public long periodMillis() { return periodMillis; }
     public void setPeriodMillis(long ms) { periodMillis = Math.max(20, ms); }
 
+    /** 启动后台模拟脉冲线程（守护线程），按 period 毫秒间隔推进系统时钟。 */
     public synchronized void start(long period) {
         if (thread != null && thread.isAlive()) return;
         setPeriodMillis(period);
@@ -60,6 +61,8 @@ public class CPU {
         thread.setDaemon(true);
         thread.start();
     }
+
+    /** 停止后台模拟脉冲线程并等待其退出（幂等）。 */
     public synchronized void stop() {
         running = false;
         Thread t = thread;
@@ -70,7 +73,11 @@ public class CPU {
         }
         thread = null;
     }
-    /** 无参CPU入口；周期在循环中读取，调整速度不会重建线程。 */
+
+    /**
+     * 无参 CPU 脉冲主循环：每轮持锁推进一个时间单位，释放锁后再按 volatile 周期休眠。
+     * 调整速度仅修改 {@link #periodMillis}，不重建线程，也不在锁内 sleep 以免卡住界面刷新。
+     */
     public void CPU() {
         while (running && Thread.currentThread() == thread) {
             synchronized (lock) {
@@ -83,32 +90,53 @@ public class CPU {
             catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
         }
     }
+
     public void reset() {
         tick = 0; ax = pc = ir = psw = sliceLeft = 0; fault = null;
         lastInstruction = "(尚未开始)"; lastEvent = "(等待启动)";
     }
+
+    /** 保存现场：将当前 CPU 寄存器（AX、PC、IR、PSW）与剩余时间片写回进程 PCB。 */
     public void saveContext(PCB p) {
         if (p == null) return;
         p.ax = ax; p.pc = pc; p.ir = ir; p.psw = psw; p.timeSliceLeft = sliceLeft;
     }
+
+    /** 恢复现场：将目标进程 PCB 中保存的寄存器与时间片装入 CPU，准备继续执行。 */
     public void restoreContext(PCB p) {
         ax = p.ax; pc = p.pc; ir = p.ir; psw = p.psw; sliceLeft = p.timeSliceLeft; fault = null;
     }
+
+    /** 单步执行：推进一个时间单位并保持暂停状态，便于逐步观察。 */
     public CycleResult step() {
         synchronized (lock) {
             paused = true;
             return cycle();
         }
     }
+
+    /**
+     * 推进一个模拟时间单位（完整脉冲五步）：
+     * <ol>
+     *   <li>推进本拍开始前已占用设备的倒计时，完成则置 I/O 中断位；</li>
+     *   <li>在取指前集中处理 PSW 中断（I/O → 结束/异常 → 时间片到）；</li>
+     *   <li>检查随机到达新进程，若有进程就绪则让闲逛进程 P0 让位并调度；</li>
+     *   <li>最多执行一条原子用户指令，仅向实际执行的进程扣减 1 拍时间片；</li>
+     *   <li>系统时钟递增 1。</li>
+     * </ol>
+     */
     public CycleResult cycle() {
         synchronized (lock) {
-            // 只推进本单位开始前已有的I/O；本单位新申请的设备从下一单位开始计时。
+            // ① 仅推进本单位开始前已占用的设备；本拍新申请的设备从下一拍开始计时。
             List<DeviceManager.Device> finished = devices.tick();
             if (!finished.isEmpty()) psw |= InterruptPSW.BIT_IO;
+            // ② 集中处理待决中断。
             handleInterrupts(finished);
+            // ③ 随机到达新进程、闲逛进程让位与进程调度。
             host.onArrive();
             host.onIdlePreemptCheck();
             if (scheduler.running() == null) host.onSchedule();
+            // ④ 执行一条用户指令并结算时间片。
             PCB p = scheduler.running();
             if (p == null || p.pid == Scheduler.IDLE_PID) {
                 lastInstruction = "(闲逛)"; lastEvent = "就绪队列为空，CPU运行闲逛进程";
@@ -121,16 +149,22 @@ public class CPU {
                     lastEvent = "进程异常：" + fault;
                 }
                 if (scheduler.running() == p) {
+                    // 若恰在片末遇到 end/异常，优先处理结束中断，不再置时间片中断位。
                     if (sliceLeft == 0 && (psw & InterruptPSW.BIT_END) == 0) psw |= InterruptPSW.BIT_SCHEDULE;
                     saveContext(p);
                 }
             }
+            // ⑤ 推进系统时钟。
             tick++;
             host.onClockTick();
             return new CycleResult((int) tick, scheduler.runningPid(), lastInstruction, lastEvent);
         }
     }
-    /** 在下一条指令之前集中处理I/O、结束和时钟中断；结束优先于同进程时间片中断。 */
+
+    /**
+     * 集中处理三类模拟中断（优先级：I/O 完成 → 程序结束/异常 → 时间片到）。
+     * 当程序结束与时间片到同时发生时，清除时间片标志并直接撤销进程，避免把已结束进程重新排队。
+     */
     private void handleInterrupts(List<DeviceManager.Device> finished) {
         if ((psw & InterruptPSW.BIT_IO) != 0) {
             psw &= ~InterruptPSW.BIT_IO;
@@ -150,8 +184,13 @@ public class CPU {
             host.onTimeSliceExpired();
         }
     }
+
+    /**
+     * 取指、存储保护校验、译码并原子执行一条单字节指令。
+     * 合法指令先推进 PC 再执行（含设备申请），确保阻塞唤醒后从下一条继续，不重复申请设备。
+     */
     private void executeOne(PCB p) {
-        // 基址、限长和实际分区必须一致，PCB故障不能绕开保护。
+        // 存储保护：核对真实分区、PCB 基址/限长以及逻辑 PC 边界，防止越界读取其他进程分区。
         var partition = memory.partitionOf(p.pid);
         if (partition == null || partition.start != p.memBase || partition.size != p.memSize
                 || !memory.checkAccess(p.pid, p.memBase + pc, 1))
@@ -163,6 +202,7 @@ public class CPU {
             host.onIllegalInstruction(p, ir);
             throw new IllegalStateException("非法指令0x" + String.format("%02X", ir));
         }
+        // 先推进 PC 指向下一条指令，再执行当前指令。
         pc++;
         if (ins.isAssign()) { ax = ins.operand(); lastEvent = "执行x=" + ax; }
         else if (ir == Opcode.OP_INC) { ax = Math.min(255, ax + 1); lastEvent = "执行x++ → x=" + ax; }

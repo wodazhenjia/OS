@@ -726,21 +726,111 @@ public class Kernel implements CPU.Host {
     public record CommandResult(boolean ok, String message) {
     }
 
+    /** 批量执行中的单条命令记录。 */
+    public record CommandExecution(String command, CommandResult result) {
+    }
+
+    /** 将单行或多行输入拆分为待顺序执行的非空命令行（兼容 LF / CRLF / CR）。 */
+    public static List<String> parseCommands(String input) {
+        if (input == null || input.isBlank()) {
+            return List.of();
+        }
+        List<String> commands = new ArrayList<>();
+        for (String raw : input.split("\\r\\n|\\n|\\r")) {
+            String trimmed = raw.trim();
+            if (!trimmed.isEmpty()) {
+                commands.add(trimmed);
+            }
+        }
+        return List.copyOf(commands);
+    }
+
     /**
-     * 执行一条用户命令。指导书要求的必做命令：
+     * 解析文件属性参数（仅接受非中文标识，不区分大小写）。
+     * <ul>
+     *   <li>{@code ro / r / readonly / read-only / 1} → {@link DiskLayout#ATTR_READONLY}</li>
+     *   <li>{@code sys / s / system / 2} → {@link DiskLayout#ATTR_SYSTEM}</li>
+     *   <li>{@code normal / n / rw / 4} → {@link DiskLayout#ATTR_NORMAL}</li>
+     *   <li>{@code ro+sys / ro|sys / rs / 3} → {@code ATTR_READONLY | ATTR_SYSTEM}</li>
+     * </ul>
+     */
+    public static int parseFileAttribute(String token) {
+        String normalized = token == null ? "" : token.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (normalized) {
+            case "ro", "r", "readonly", "read-only", "1" -> DiskLayout.ATTR_READONLY;
+            case "sys", "s", "system", "2" -> DiskLayout.ATTR_SYSTEM;
+            case "normal", "n", "rw", "4" -> DiskLayout.ATTR_NORMAL;
+            case "ro+sys", "sys+ro", "ro|sys", "sys|ro", "rs", "sr", "3" ->
+                    DiskLayout.ATTR_READONLY | DiskLayout.ATTR_SYSTEM;
+            default -> throw new IllegalArgumentException(
+                    "无效属性：" + token + "（请使用 ro/r/readonly/1、sys/s/system/2 或 normal/n/rw/4）");
+        };
+    }
+
+    /**
+     * 顺序执行一条或多条用户命令（按行分隔），返回每条命令的执行结果。
+     * 单条命令失败不会中断后续命令；整批在同一次内核锁内顺序执行。
+     */
+    public List<CommandExecution> execBatch(String script) {
+        return execBatch(parseCommands(script));
+    }
+
+    /** 顺序执行一组已拆分的用户命令。 */
+    public List<CommandExecution> execBatch(List<String> commands) {
+        if (commands == null || commands.isEmpty()) {
+            return List.of();
+        }
+        synchronized (lock) {
+            List<CommandExecution> out = new ArrayList<>(commands.size());
+            for (String raw : commands) {
+                String line = raw == null ? "" : raw.trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                out.add(new CommandExecution(line, execSingleLocked(line)));
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    /**
+     * 执行单行或多行用户命令。指导书要求的必做命令：
      * create / delete / type / copy / mkdir / rmdir；
      * 可选命令：chdir / deldir / move / change / format / fdisk（别名 fdk）。
      */
     public CommandResult exec(String commandLine) {
-        String line = commandLine == null ? "" : commandLine.trim();
-        if (line.isEmpty()) {
+        List<String> commands = parseCommands(commandLine);
+        if (commands.isEmpty()) {
             return new CommandResult(true, "");
         }
-        synchronized (lock) {
-            String[] tok = line.split("\\s+");
-            String cmd = tok[0].toLowerCase(java.util.Locale.ROOT);
-            try {
-                switch (cmd) {
+        if (commands.size() == 1) {
+            synchronized (lock) {
+                return execSingleLocked(commands.get(0));
+            }
+        }
+        List<CommandExecution> executions = execBatch(commands);
+        boolean allOk = true;
+        StringBuilder sb = new StringBuilder();
+        for (CommandExecution item : executions) {
+            if (!item.result().ok()) {
+                allOk = false;
+            }
+            if (!sb.isEmpty()) {
+                sb.append('\n');
+            }
+            sb.append("$ ").append(item.command());
+            if (!item.result().message().isEmpty()) {
+                sb.append('\n').append(item.result().ok() ? item.result().message() : "[失败] " + item.result().message());
+            }
+        }
+        return new CommandResult(allOk, sb.toString());
+    }
+
+    private CommandResult execSingleLocked(String line) {
+        String[] tok = line.split("\\s+");
+        String cmd = tok[0].toLowerCase(java.util.Locale.ROOT);
+        try {
+            switch (cmd) {
                     case "chdir", "cd": {
                         exactArgs(tok, tok.length == 1 ? 1 : 2, "chdir [目录路径]");
                         if (tok.length == 2) {
@@ -857,16 +947,13 @@ public class Kernel implements CPU.Host {
                         return new CommandResult(true, "已删除目录（含内容）" + path);
                     }
                     case "change": {
-                        requireArgs(tok, 3, "change <路径> <属性: 普通|只读|系统>");
+                        exactArgs(tok, 3, "change <路径> <ro|sys|normal>");
                         String path = commandPath(tok[1]);
-                        int attr = switch (tok[2]) {
-                            case "只读", "readonly", "ro" -> DiskLayout.ATTR_READONLY;
-                            case "系统", "system" -> DiskLayout.ATTR_SYSTEM;
-                            case "普通", "normal" -> DiskLayout.ATTR_NORMAL;
-                            default -> throw new IllegalArgumentException("未知属性：" + tok[2]);
-                        };
+                        int attr = parseFileAttribute(tok[2]);
                         fs.changeAttributes(path, attr);
-                        return new CommandResult(true, "已修改属性 " + path);
+                        FileEntry updated = fs.require(path);
+                        log("change " + path + " -> " + updated.attrText());
+                        return new CommandResult(true, "已修改属性 " + path + " -> " + updated.attrText());
                     }
                     case "dir", "ls": {
                         exactArgs(tok, tok.length == 1 ? 1 : 2, "dir [目录路径]");
@@ -887,10 +974,9 @@ public class Kernel implements CPU.Host {
                     default:
                         return new CommandResult(false, "未知命令：" + cmd + "\n" + helpText());
                 }
-            } catch (RuntimeException e) {
-                log("命令失败：" + line + " —— " + e.getMessage());
-                return new CommandResult(false, "执行失败：" + e.getMessage());
-            }
+        } catch (RuntimeException e) {
+            log("命令失败：" + line + " —— " + e.getMessage());
+            return new CommandResult(false, "执行失败：" + e.getMessage());
         }
     }
 
@@ -948,21 +1034,40 @@ public class Kernel implements CPU.Host {
     }
 
     private void renderTree(FileSystem.DirNode node, int depth, StringBuilder sb) {
-        sb.append("  ".repeat(depth)).append(node.directory() ? "[D] " : "    ")
-                .append(node.name()).append(node.directory() ? "" : "  (" + node.length() + "B, 起始盘块 " + node.startBlock() + ")")
-                .append('\n');
+        sb.append("  ".repeat(depth)).append(node.directory() ? "[D] " : "    ").append(node.name());
+        if (node.directory()) {
+            if (!"/".equals(node.name()) && node.attributes() != null && !node.attributes().isEmpty()) {
+                sb.append("  [").append(node.attributes()).append(']');
+            }
+        } else {
+            sb.append("  (").append(node.length()).append("B");
+            if (node.attributes() != null && !node.attributes().isEmpty()) {
+                sb.append(", ").append(node.attributes());
+            }
+            sb.append(", 起始盘块 ").append(node.startBlock()).append(')');
+        }
+        sb.append('\n');
         for (FileSystem.DirNode c : node.children()) {
             renderTree(c, depth + 1, sb);
         }
     }
 
     /**
-     * 判断一条用户命令是否需要二次确认。
+     * 判断一条（或多条）用户命令是否需要二次确认。
      *
      * <p>只做静态判断，不改变 {@link #exec(String)} 的行为：界面在调用 exec 之前询问用户，
      * 既避免持有内核锁弹模态框，也让这条规则可以无界面测试。</p>
      */
     public static boolean isDestructiveCommand(String commandLine) {
+        for (String cmd : parseCommands(commandLine)) {
+            if (isSingleDestructiveCommand(cmd)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSingleDestructiveCommand(String commandLine) {
         if (commandLine == null) {
             return false;
         }
@@ -984,6 +1089,15 @@ public class Kernel implements CPU.Host {
 
     /** 危险操作确认框里的说明文字。 */
     public static String destructiveDetail(String commandLine) {
+        for (String cmd : parseCommands(commandLine)) {
+            if (isSingleDestructiveCommand(cmd)) {
+                return singleDestructiveDetail(cmd);
+            }
+        }
+        return singleDestructiveDetail(commandLine == null ? "" : commandLine);
+    }
+
+    private static String singleDestructiveDetail(String commandLine) {
         String[] tok = commandLine.trim().split("\\s+");
         String cmd = tok.length == 0 ? "" : tok[0].toLowerCase(java.util.Locale.ROOT);
         if ("fdisk".equals(cmd) || "fdk".equals(cmd))
@@ -1016,15 +1130,17 @@ public class Kernel implements CPU.Host {
                   fdisk delete <名>           删除非当前分区（需确认）
                   run <路径>                  创建进程运行.e文件
                   deldir <路径>               删除目录（含内容）
-                  change <路径> <属性>        修改属性（普通/只读/系统）
+                  change <路径> <attr>        修改属性（ro/r/readonly/1、sys/s/system/2、normal/n/rw/4）
                   dir [路径]                  显示当前目录或指定目录树
                   format                      格式化当前分区
                   help                        显示本帮助
                 示例：
                   create /aa/bb.e x=1|x++|!A3|end    （用 | 分隔汇编源码的每一行）
                   copy /aa/ccc /dd/nnn e             （目标扩展名 e）
+                  change /aa/ccc ro                  （属性可用 ro/r/1、sys/s/2、normal/n/rw/4、rs/3）
                   mkdir /dd
-                提示：文件名/目录名最长 3 个字符，只允许字母和数字；路径用 / 或 \\ 分隔。
+                提示：文件名/目录名最长 3 个字符，只允许字母和数字；路径用 / 或 \\ 分隔；
+                      支持一次输入或粘贴多行命令并顺序执行（Enter 换行，Ctrl+Enter 执行）。
                 """;
     }
 }

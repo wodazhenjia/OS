@@ -72,9 +72,17 @@ final class DirectoryTree extends JTree {
 
     private static void addNode(DefaultMutableTreeNode parent, FileSystem.DirNode node,
                                 List<String> parentKey, Map<List<String>, TreePath> paths) {
-        String label = node.directory()
-                ? node.name() + "/  [" + node.attributes() + ", 盘块 " + node.startBlock() + "]"
-                : node.name() + "  (" + node.length() + "B, 盘块 " + node.startBlock() + ")";
+        String attr = node.attributes() == null ? "" : node.attributes().trim();
+        String label;
+        if (node.directory()) {
+            label = attr.isEmpty()
+                    ? node.name() + "/  [盘块 " + node.startBlock() + "]"
+                    : node.name() + "/  [" + attr + ", 盘块 " + node.startBlock() + "]";
+        } else {
+            label = attr.isEmpty()
+                    ? node.name() + "  (" + node.length() + "B, 盘块 " + node.startBlock() + ")"
+                    : node.name() + "  (" + node.length() + "B, " + attr + ", 盘块 " + node.startBlock() + ")";
+        }
         DefaultMutableTreeNode child = new DefaultMutableTreeNode(label);
         parent.add(child);
         List<String> key = new ArrayList<>(parentKey);

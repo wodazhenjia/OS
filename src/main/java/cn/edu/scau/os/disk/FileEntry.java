@@ -53,18 +53,18 @@ public record FileEntry(int nameOffsetInBlock,
     public String attrText() {
         StringBuilder sb = new StringBuilder();
         if (isDirectory()) {
-            sb.append("目录");
+            sb.append("dir");
         }
         if (isReadonly()) {
-            sb.append(sb.isEmpty() ? "" : "|").append("只读");
+            sb.append(sb.isEmpty() ? "" : "|").append("ro");
         }
         if (isSystem()) {
-            sb.append(sb.isEmpty() ? "" : "|").append("系统");
+            sb.append(sb.isEmpty() ? "" : "|").append("sys");
         }
         if (!isDirectory() && (attributes & DiskLayout.ATTR_NORMAL) != 0) {
-            sb.append(sb.isEmpty() ? "" : "|").append("普通");
+            sb.append(sb.isEmpty() ? "" : "|").append("normal");
         }
-        return sb.isEmpty() ? "(none)" : sb.toString();
+        return sb.isEmpty() ? "none" : sb.toString();
     }
 
     /** 打包成 8 字节。 */

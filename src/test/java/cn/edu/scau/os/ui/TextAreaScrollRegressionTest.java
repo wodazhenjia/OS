@@ -30,9 +30,10 @@ public final class TextAreaScrollRegressionTest {
             logFollowing();
             logTrimming();
             initiallyEmpty();
+            commandInput();
         }
         System.out.println("Text area scroll regression passed: " + assertions + " assertions, "
-                + lookAndFeels.size() + " look and feels, 5 groups each");
+                + lookAndFeels.size() + " look and feels, 6 groups each");
     }
 
     private static void statusUpdates() throws Exception {
@@ -263,6 +264,25 @@ public final class TextAreaScrollRegressionTest {
             TextAreaUpdates.setText(unattached, "status");
             TextAreaUpdates.appendLog(unattached, "message");
             check(unattached.getText().equals("statusmessage\n"), "Unattached text areas can be initialized");
+        });
+    }
+
+    private static void commandInput() throws Exception {
+        int[] executions = {0};
+        edt(() -> {
+            JTextArea input = MainFrame.createCommandInput(() -> executions[0]++);
+            input.setText("mkdir /wrk\nchdir /wrk\ncreate a hi");
+            check(input.getLineCount() == 3, "Command input retains multiline commands");
+            var enterActionKey = input.getInputMap(javax.swing.JComponent.WHEN_FOCUSED)
+                    .get(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0));
+            check(!"simos.exec".equals(enterActionKey), "Plain Enter inserts newline instead of executing");
+            var ctrlEnterKey = input.getInputMap(javax.swing.JComponent.WHEN_FOCUSED)
+                    .get(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER,
+                            java.awt.event.InputEvent.CTRL_DOWN_MASK));
+            check("simos.exec".equals(ctrlEnterKey), "Ctrl+Enter is bound to execute");
+            input.getActionMap().get(ctrlEnterKey).actionPerformed(
+                    new java.awt.event.ActionEvent(input, java.awt.event.ActionEvent.ACTION_PERFORMED, "exec"));
+            check(executions[0] == 1, "Ctrl+Enter triggers command execution callback");
         });
     }
 

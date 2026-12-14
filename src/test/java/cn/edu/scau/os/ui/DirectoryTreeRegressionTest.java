@@ -39,6 +39,7 @@ public final class DirectoryTreeRegressionTest {
         TreePath selected = path(tree, "aa", "sub", "txt");
         check(tree.isPathSelected(selected), "File size changes preserve selection by path");
         check(selected.getLastPathComponent().toString().contains("2B"), "Updated metadata is displayed");
+        check(selected.getLastPathComponent().toString().contains("ro"), "Updated non-Chinese file attribute is displayed");
         check(path(tree, "aa", "new") != null, "New files are displayed");
 
         tree.collapsePath(path(tree, "aa"));
@@ -60,12 +61,12 @@ public final class DirectoryTreeRegressionTest {
     }
 
     private static List<FileSystem.DirNode> snapshot(int size, boolean extra) {
-        FileSystem.DirNode txt = new FileSystem.DirNode("txt", false, 7, size, "普通", List.of());
-        FileSystem.DirNode sub = new FileSystem.DirNode("sub", true, 6, 0, "目录", List.of(txt));
-        FileSystem.DirNode newFile = new FileSystem.DirNode("new", false, 8, 1, "普通", List.of());
-        FileSystem.DirNode aa = new FileSystem.DirNode("aa", true, 5, 0, "目录",
+        FileSystem.DirNode txt = new FileSystem.DirNode("txt", false, 7, size, extra ? "ro" : "normal", List.of());
+        FileSystem.DirNode sub = new FileSystem.DirNode("sub", true, 6, 0, "dir", List.of(txt));
+        FileSystem.DirNode newFile = new FileSystem.DirNode("new", false, 8, 1, "normal", List.of());
+        FileSystem.DirNode aa = new FileSystem.DirNode("aa", true, 5, 0, "dir",
                 extra ? List.of(sub, newFile) : List.of(sub));
-        FileSystem.DirNode bb = new FileSystem.DirNode("bb", true, 9, 0, "目录", List.of(sub));
+        FileSystem.DirNode bb = new FileSystem.DirNode("bb", true, 9, 0, "dir", List.of(sub));
         return List.of(aa, bb);
     }
 

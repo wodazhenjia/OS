@@ -18,8 +18,8 @@ public final class FileCommandRegressionTest {
     private static int sequence, assertions;
     public static void main(String[] args) throws Exception {
         temporary = Files.createTempDirectory("simos-file-commands-");
-        paths(); moves(); partitions(); partitionFailures(); recovery();
-        System.out.println("File command regression passed: " + assertions + " assertions, 5 groups");
+        paths(); moves(); partitions(); partitionFailures(); recovery(); changeAttributes(); multilineCommands();
+        System.out.println("File command regression passed: " + assertions + " assertions, 7 groups");
     }
     private static void check(boolean value, String message) {
         assertions++;
@@ -203,5 +203,96 @@ public final class FileCommandRegressionTest {
         check(Files.exists(fresh.backup()) && Arrays.equals(orphanedBytes, Files.readAllBytes(fresh.backup())), "Missing-image recovery backs up surviving metadata");
         check(!Files.exists(orphanedTable) && fresh.kernel().location().equals("main:/"), "Missing-image recovery creates usable standalone disk");
         fresh.kernel().fs().validate();
+    }
+    private static void changeAttributes() {
+        Kernel k = kernel();
+        ok(k, "create /aa/tst data");
+
+        for (String roFlag : new String[]{"r", "ro", "readonly", "read-only", "1", "RO", "ReadOnly"}) {
+            String msg = ok(k, "change /aa/tst " + roFlag);
+            check(k.fs().require("/aa/tst").isReadonly(), "Readonly set by " + roFlag);
+            check(k.fs().require("/aa/tst").attrText().equals("ro"), "Readonly attrText is non-Chinese");
+            check(msg.contains("ro") && !msg.contains("只读"), "Change output avoids Chinese attribute: " + msg);
+            bad(k, "delete /aa/tst");
+        }
+        for (String sysFlag : new String[]{"s", "sys", "system", "2", "SYS"}) {
+            String msg = ok(k, "change /aa/tst " + sysFlag);
+            check(k.fs().require("/aa/tst").isSystem() && !k.fs().require("/aa/tst").isReadonly(), "System set by " + sysFlag);
+            check(k.fs().require("/aa/tst").attrText().equals("sys"), "System attrText is non-Chinese");
+            check(msg.contains("sys") && !msg.contains("系统"), "System output avoids Chinese attribute: " + msg);
+        }
+        for (String combo : new String[]{"rs", "ro+sys", "ro|sys", "3", "SYS+RO"}) {
+            String msg = ok(k, "change /aa/tst " + combo);
+            check(k.fs().require("/aa/tst").isReadonly() && k.fs().require("/aa/tst").isSystem(), "Combined attr set by " + combo);
+            check(k.fs().require("/aa/tst").attrText().equals("ro|sys"), "Combined attrText is ro|sys");
+            check(msg.contains("ro|sys"), "Combined output shows ro|sys");
+        }
+        for (String normFlag : new String[]{"n", "rw", "normal", "4", "NORMAL", "RW"}) {
+            String msg = ok(k, "change /aa/tst " + normFlag);
+            check(!k.fs().require("/aa/tst").isReadonly() && !k.fs().require("/aa/tst").isSystem(), "Normal set by " + normFlag);
+            check(k.fs().require("/aa/tst").attrText().equals("normal"), "Normal attrText is non-Chinese");
+            check(msg.contains("normal") && !msg.contains("普通"), "Normal output avoids Chinese attribute: " + msg);
+        }
+
+        // 目录属性保留且以非中文表示。
+        ok(k, "change /aa ro");
+        check(k.fs().require("/aa").isDirectory() && k.fs().require("/aa").isReadonly(), "Directory readonly set");
+        check(k.fs().require("/aa").attrText().equals("dir|ro"), "Directory readonly attrText");
+        check(ok(k, "dir /aa").contains("[dir|ro]"), "dir displays non-Chinese directory attribute");
+        ok(k, "change /aa normal");
+        check(k.fs().require("/aa").isDirectory() && !k.fs().require("/aa").isReadonly(), "Directory restored");
+        check(k.fs().require("/aa").attrText().equals("dir"), "Directory normal attrText");
+
+        // 拒绝中文属性参数及非法参数。
+        bad(k, "change /aa/tst 只读");
+        bad(k, "change /aa/tst 系统");
+        bad(k, "change /aa/tst 普通");
+        bad(k, "change /aa/tst");
+        bad(k, "change /aa/tst ro extra");
+        bad(k, "change /aa/tst 9");
+        bad(k, "change /aa/tst unknown");
+        check(!Kernel.helpText().contains("普通/只读/系统"), "Help text does not express change attributes in Chinese");
+        ok(k, "delete /aa/tst");
+        k.fs().validate();
+    }
+    private static void multilineCommands() {
+        check(Kernel.parseCommands(null).isEmpty() && Kernel.parseCommands("  \n\r\n \t ").isEmpty(), "Blank scripts parse empty");
+        check(Kernel.parseCommands("  mkdir /wrk \r\n\n  chdir /wrk \r create a hi ").equals(
+                java.util.List.of("mkdir /wrk", "chdir /wrk", "create a hi")), "parseCommands handles LF/CRLF/CR and blank lines");
+
+        Kernel k = kernel();
+        Kernel.CommandResult batch = k.exec("""
+                mkdir /wrk
+
+                chdir /wrk
+                create a hello world
+                change a ro
+                dir
+                """);
+        check(batch.ok(), "All-valid multiline script succeeds: " + batch.message());
+        check(k.location().equals("main:/wrk"), "Multiline chdir persists");
+        check(k.fs().require("/wrk/a").isReadonly(), "Multiline change applies sequentially");
+        check(batch.message().contains("$ mkdir /wrk") && batch.message().contains("(11B, ro,"), "Multiline output records each command and attribute");
+
+        // 中间某条命令失败时继续顺序执行后续命令，并准确标记每条结果。
+        var steps = k.execBatch("delete a\r\nchange a normal\r\ndelete a\r\nchdir /\r\nrmdir /wrk");
+        check(steps.size() == 5, "Batch executes all 5 commands");
+        check(!steps.get(0).result().ok(), "Readonly delete fails");
+        check(steps.get(1).result().ok() && steps.get(2).result().ok()
+                && steps.get(3).result().ok() && steps.get(4).result().ok(), "Subsequent commands continue sequentially");
+        check(k.fs().resolve("/wrk") == null && k.location().equals("main:/"), "Sequential cleanup completed");
+
+        Kernel.CommandResult partial = k.exec("mkdir /m1\nunknowncmd\ncreate /m1/x ok");
+        check(!partial.ok(), "Multiline exec reports false when any command fails");
+        check(k.fs().readText(k.fs().require("/m1/x")).equals("ok"), "Commands after failure still execute in order");
+        check(partial.message().contains("[失败]"), "Multiline output marks failed step");
+
+        // 多行中的危险命令检测。
+        check(Kernel.isDestructiveCommand("mkdir /a\nformat\ncreate /b hi"), "Detects format in multiline script");
+        check(Kernel.isDestructiveCommand("mkdir /a\r\nfdisk delete data"), "Detects fdisk delete in multiline script");
+        check(Kernel.isDestructiveCommand("dir\ndeldir /"), "Detects deldir / in multiline script");
+        check(!Kernel.isDestructiveCommand("mkdir /a\ncreate /a/b hi\nchange /a/b ro"), "Safe multiline script is non-destructive");
+        check(Kernel.destructiveDetail("mkdir /a\nformat").contains("format"), "Multiline destructive detail targets destructive line");
+        k.fs().validate();
     }
 }

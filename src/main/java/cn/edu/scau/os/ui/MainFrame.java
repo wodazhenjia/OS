@@ -6,6 +6,7 @@ import cn.edu.scau.os.kernel.Kernel;
 import cn.edu.scau.os.instruction.Assembler;
 import cn.edu.scau.os.storage.MemoryManager;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -13,6 +14,7 @@ import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -25,8 +27,8 @@ import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
-import javax.swing.JTextField;
 import javax.swing.JTree;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.border.TitledBorder;
@@ -37,11 +39,16 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.util.List;
 import java.util.function.Function;
 
@@ -82,7 +89,7 @@ public class MainFrame extends JFrame {
     private final JTextArea deviceArea = monoArea(7);
     private final JTextArea pcbArea = monoArea(12);
     private final JTextArea cmdLog = monoArea(10);
-    private final JTextField cmdField = new JTextField();
+    private final JTextArea cmdArea = createCommandInput(this::runCommand);
 
     // ---- 自绘面板 ----
     private final DrawPanel memPanel = new DrawPanel();
@@ -301,11 +308,13 @@ public class MainFrame extends JFrame {
         c.weighty = 1;
         c.gridy = 0;
 
+        JLabel cmdHint = new JLabel("<html>在下方输入命令（支持多行顺序执行）<br>Enter 换行，Ctrl+Enter 或点按钮执行</html>");
+        cmdHint.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
         row(top, c, 0,
                 tile("系统时钟", clockValue),
                 tile("运行进程 / CPU", runningValue),
                 tile("时间片", sliceValue),
-                wideTile("用户命令接口", new JLabel("在下方输入 create / type / run 等命令")));
+                wideTile("用户命令接口", cmdHint));
 
         row(top, c, 1,
                 textTile("就绪队列进程 ID", readyArea),
@@ -344,26 +353,43 @@ public class MainFrame extends JFrame {
         JPanel south = new JPanel(new BorderLayout(6, 6));
 
         JPanel cmdRow = new JPanel(new BorderLayout(6, 0));
-        JButton run = new JButton("执行命令");
+        JButton run = new JButton("执行命令 (Ctrl+Enter)");
+        run.setToolTipText("顺序执行输入框中的一条或多条命令（Enter 换行，Ctrl+Enter 执行）");
+        JButton clear = new JButton("清空");
+        clear.setToolTipText("清空命令输入框");
         JButton step = new JButton("单步");
         JButton pause = new JButton("暂停/继续");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
 
         run.addActionListener(e -> runCommand());
-        cmdField.addActionListener(e -> runCommand());
+        clear.addActionListener(e -> {
+            cmdArea.setText("");
+            cmdArea.requestFocusInWindow();
+        });
         step.addActionListener(e -> stepOnce());
         pause.addActionListener(e -> {
             kernel.cpu().setPaused(!kernel.cpu().isPaused());
             appendLog(kernel.cpu().isPaused() ? "模拟已暂停" : "模拟已继续");
         });
 
-        buttons.add(run);
-        buttons.add(step);
-        buttons.add(pause);
-        buttons.add(showFrozen);
+        JPanel buttons = new JPanel(new GridLayout(2, 1, 0, 4));
+        JPanel primaryButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JPanel simButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        primaryButtons.add(run);
+        primaryButtons.add(clear);
+        simButtons.add(step);
+        simButtons.add(pause);
+        simButtons.add(showFrozen);
+        buttons.add(primaryButtons);
+        buttons.add(simButtons);
 
-        cmdRow.add(new JLabel("命令："), BorderLayout.WEST);
-        cmdRow.add(cmdField, BorderLayout.CENTER);
+        JLabel cmdLabel = new JLabel("命令：");
+        cmdLabel.setVerticalAlignment(JLabel.TOP);
+        cmdLabel.setBorder(BorderFactory.createEmptyBorder(4, 4, 0, 0));
+        JScrollPane cmdScroll = new JScrollPane(cmdArea);
+        cmdScroll.setPreferredSize(new Dimension(520, 68));
+
+        cmdRow.add(cmdLabel, BorderLayout.WEST);
+        cmdRow.add(cmdScroll, BorderLayout.CENTER);
         cmdRow.add(buttons, BorderLayout.EAST);
 
         JPanel speed = new JPanel(new BorderLayout(6, 0));
@@ -399,9 +425,9 @@ public class MainFrame extends JFrame {
         speed.add(speedBody, BorderLayout.CENTER);
         speed.add(speedValue, BorderLayout.EAST);
 
-        JPanel north = new JPanel(new GridLayout(2, 1, 0, 4));
-        north.add(cmdRow);
-        north.add(speed);
+        JPanel north = new JPanel(new BorderLayout(0, 4));
+        north.add(cmdRow, BorderLayout.CENTER);
+        north.add(speed, BorderLayout.SOUTH);
 
         JScrollPane logScroll = new JScrollPane(cmdLog);
         logScroll.setBorder(titled("运行日志（命令结果 + 内核事件）"));
@@ -432,6 +458,29 @@ public class MainFrame extends JFrame {
         l.setFont(new Font(Font.MONOSPACED, Font.BOLD, 17));
         l.setForeground(new Color(0x1B4F9C));
         return l;
+    }
+
+    static JTextArea createCommandInput(Runnable onExecute) {
+        JTextArea area = new JTextArea(3, 40);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        area.setLineWrap(false);
+        area.setTabSize(4);
+        var inputMap = area.getInputMap(JComponent.WHEN_FOCUSED);
+        var actionMap = area.getActionMap();
+        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.CTRL_DOWN_MASK), "simos.exec");
+        if (!GraphicsEnvironment.isHeadless()) {
+            int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+            if (menuMask != InputEvent.CTRL_DOWN_MASK) {
+                inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuMask), "simos.exec");
+            }
+        }
+        actionMap.put("simos.exec", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                onExecute.run();
+            }
+        });
+        return area;
     }
 
     static JTextArea monoArea(int rows) {
@@ -488,23 +537,80 @@ public class MainFrame extends JFrame {
     // ==================================================================
 
     private void runCommand() {
-        String line = cmdField.getText();
-        if (line == null || line.isBlank()) {
+        String text = cmdArea.getText();
+        List<String> commands = Kernel.parseCommands(text);
+        if (commands.isEmpty()) {
             return;
         }
-        // 危险命令先确认；确认放在 exec 之前，避免持有内核锁弹模态框
-        if (Kernel.isDestructiveCommand(line)
-                && !Confirmations.destructive(this, "危险操作", Kernel.destructiveDetail(line))) {
-            appendLog("已取消：" + line.trim());
+        if (commands.size() == 1) {
+            String line = commands.get(0);
+            // 危险命令先确认；确认放在 exec 之前，避免持有内核锁弹模态框
+            if (Kernel.isDestructiveCommand(line)
+                    && !Confirmations.destructive(this, "危险操作", Kernel.destructiveDetail(line))) {
+                appendLog("已取消：" + line);
+                return;
+            }
+            cmdArea.setText("");
+            Kernel.CommandResult r = kernel.exec(line);
+            logCommandResult(line, r);
+            refreshSafely();
             return;
         }
-        cmdField.setText("");
-        Kernel.CommandResult r = kernel.exec(line);
+
+        boolean hasDestructive = commands.stream().anyMatch(Kernel::isDestructiveCommand);
+        int succeeded = 0;
+        int failed = 0;
+        int cancelled = 0;
+        if (!hasDestructive) {
+            cmdArea.setText("");
+            for (Kernel.CommandExecution item : kernel.execBatch(commands)) {
+                logCommandResult(item.command(), item.result());
+                if (item.result().ok()) {
+                    succeeded++;
+                } else {
+                    failed++;
+                }
+            }
+        } else {
+            int executed = 0;
+            for (int i = 0; i < commands.size(); i++) {
+                String line = commands.get(i);
+                if (Kernel.isDestructiveCommand(line)) {
+                    if (executed > 0) {
+                        refreshSafely();
+                    }
+                    String detail = "即将执行第 " + (i + 1) + "/" + commands.size() + " 条命令：\n"
+                            + line + "\n\n" + Kernel.destructiveDetail(line);
+                    if (!Confirmations.destructive(this, "危险操作", detail)) {
+                        appendLog("已取消：" + line);
+                        cancelled++;
+                        continue;
+                    }
+                }
+                Kernel.CommandResult r = kernel.exec(line);
+                executed++;
+                logCommandResult(line, r);
+                if (r.ok()) {
+                    succeeded++;
+                } else {
+                    failed++;
+                }
+            }
+            if (executed > 0) {
+                cmdArea.setText("");
+            }
+        }
+        String summary = String.format("[批量执行完成：共 %d 条，成功 %d 条，失败 %d 条%s]",
+                commands.size(), succeeded, failed, cancelled > 0 ? "，已取消 " + cancelled + " 条" : "");
+        appendLog(summary);
+        refreshSafely();
+    }
+
+    private void logCommandResult(String line, Kernel.CommandResult r) {
         appendLog("$ " + line);
         if (!r.message().isEmpty()) {
             appendLog(r.ok() ? r.message() : "[失败] " + r.message());
         }
-        refreshSafely();
     }
 
     /** 供其他窗口（如汇编编辑器）向主窗口日志追加内容。 */
@@ -645,7 +751,7 @@ public class MainFrame extends JFrame {
     }
 
     private void render(Kernel.Snapshot s) {
-        cmdField.setToolTipText("当前分区与目录：" + s.location());
+        cmdArea.setToolTipText("当前分区与目录：" + s.location() + "（支持多行顺序执行，Enter 换行，Ctrl+Enter 执行）");
         javax.swing.JRadioButtonMenuItem fitItem = fitMenuItems.get(s.memoryFit());
         if (fitItem != null && !fitItem.isSelected()) {
             fitItem.setSelected(true);

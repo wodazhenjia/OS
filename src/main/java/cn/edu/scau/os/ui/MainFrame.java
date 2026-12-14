@@ -354,7 +354,7 @@ public class MainFrame extends JFrame {
 
         JPanel cmdRow = new JPanel(new BorderLayout(6, 0));
         JButton run = new JButton("执行命令 (Ctrl+Enter)");
-        run.setToolTipText("顺序执行输入框中的一条或多条命令（Enter 换行，Ctrl+Enter 执行）");
+        run.setToolTipText("顺序执行输入框中的一条或多条命令（Enter 换行，Ctrl+Enter 执行，自动忽略 # / // 注释）");
         JButton clear = new JButton("清空");
         clear.setToolTipText("清空命令输入框");
         JButton step = new JButton("单步");
@@ -540,6 +540,9 @@ public class MainFrame extends JFrame {
         String text = cmdArea.getText();
         List<String> commands = Kernel.parseCommands(text);
         if (commands.isEmpty()) {
+            if (!text.isBlank()) {
+                cmdArea.setText("");
+            }
             return;
         }
         if (commands.size() == 1) {

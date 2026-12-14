@@ -1,24 +1,23 @@
 @echo off
 chcp 65001 >nul
 rem ============================================================
-rem  SimOS 一键运行脚本（Windows）
-rem  用法：
-rem    run.bat                编译并启动图形界面
-rem    run.bat selftest [N]   编译并运行无界面自检（N 默认 600）
-rem    run.bat build          只编译打包，不运行
-rem    run.bat test           运行要求、健壮性、目录树、滚动与文件命令回归测试
-rem  需要完整 JDK 21：JAVA_HOME 指向低版本或不完整时会自动扫描
-rem  %USERPROFILE%\.jdks\*，再回退到 PATH（要求 java/javac/jar 齐全）。
+rem  SimOS build & run script (Windows, pure ASCII for cmd.exe)
+rem  Usage:
+rem    run.bat                compile, package and launch GUI
+rem    run.bat selftest [N]   compile and run headless selftest (default 600)
+rem    run.bat build          compile and build target\simos.jar only
+rem    run.bat test           run all 5 regression test suites
+rem  Requires complete JDK 21+ (java, javac, jar).
 rem ============================================================
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 if not exist "src\main\java" (
-    echo [错误] 请在 SimOS 项目根目录运行本脚本。
+    echo [ERROR] Please run this script from the SimOS project root.
     exit /b 1
 )
 
-rem ---------- 选择 JDK 21+ ----------
+rem ---------- Probe JDK 21+ ----------
 set "JDK_HOME="
 set "JAVAC=javac"
 set "JAVA=java"
@@ -34,19 +33,19 @@ if not defined JDK_HOME if exist "%USERPROFILE%\.jdks" (
 if not defined JDK_HOME call :probe_path
 
 if not defined JDK_HOME (
-    echo [错误] 未找到可用的 JDK 21 或更高版本。
-    if defined FOUND_VERSION echo        检测到的 javac 版本：%FOUND_VERSION%
-    if defined JAVA_HOME echo        JAVA_HOME = %JAVA_HOME%
-    echo        请安装 JDK 21，或把 JAVA_HOME 指向 JDK 21 后重试。
+    echo [ERROR] No complete JDK 21+ found - java, javac and jar are required.
+    if defined FOUND_VERSION echo         Detected javac version: %FOUND_VERSION%
+    if defined JAVA_HOME echo         JAVA_HOME = %JAVA_HOME%
+    echo         Please install JDK 21+ or set JAVA_HOME and retry.
     exit /b 1
 )
-echo [环境] JDK %FOUND_VERSION%   %JDK_HOME%
+echo [JDK] %FOUND_VERSION%   %JDK_HOME%
 echo.
 
 if not exist "target\classes" mkdir "target\classes"
 del /s /q "target\classes\*.class" >nul 2>nul
 
-echo [1/3] 编译源码...
+echo [1/3] Compiling sources...
 > "target\sources.txt" (
     for /r "src\main\java" %%f in (*.java) do (
         set "SOURCE=%%f"
@@ -56,28 +55,28 @@ echo [1/3] 编译源码...
 )
 "%JAVAC%" --release 21 -encoding UTF-8 -d "target\classes" "@target\sources.txt"
 if errorlevel 1 (
-    echo [错误] 编译失败。
+    echo [ERROR] Compilation failed.
     exit /b 1
 )
 
-echo [2/3] 打包 target\simos.jar ...
+echo [2/3] Packaging target\simos.jar ...
 > "target\MANIFEST.MF" echo Manifest-Version: 1.0
 >> "target\MANIFEST.MF" echo Main-Class: cn.edu.scau.os.app.SimOsApp
 "%JAR%" --create --file "target\simos.jar" --manifest "target\MANIFEST.MF" -C "target\classes" .
 if errorlevel 1 (
-    echo [错误] 打包失败，请确认使用的是完整 JDK 21 或更高版本。
+    echo [ERROR] Packaging failed. Please ensure a complete JDK 21+ is used.
     exit /b 1
 )
 
 if /i "%~1"=="build" (
-    echo 构建完成：target\simos.jar
+    echo Build complete: target\simos.jar
     exit /b 0
 )
 
 if /i "%~1"=="selftest" (
     set "TICKS=%~2"
     if not defined TICKS set "TICKS=600"
-    echo [3/3] 运行自检（!TICKS! 个时间单位）...
+    echo [3/3] Running selftest: !TICKS! ticks...
     "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "target\classes" cn.edu.scau.os.app.SimOsApp --selftest !TICKS!
     if errorlevel 1 exit /b 1
     exit /b 0
@@ -108,14 +107,11 @@ if /i "%~1"=="test" (
     exit /b 0
 )
 
-echo [3/3] 启动图形界面...
-start "" "%JAVA%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "target\classes" cn.edu.scau.os.app.SimOsApp
+echo [3/3] Launching SimOS GUI...
+start "SimOS" cmd /c "chcp 65001 >nul && "%%JAVA%%" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp target\classes cn.edu.scau.os.app.SimOsApp"
 endlocal
 exit /b 0
 
-rem ============================================================
-rem  子程序：探测一个 JDK 目录，合格（>=21）则设为当前 JDK
-rem ============================================================
 :probe_jdk
 set "CAND=%~1"
 if "%CAND%"=="" goto :eof

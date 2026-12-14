@@ -730,16 +730,44 @@ public class Kernel implements CPU.Host {
     public record CommandExecution(String command, CommandResult result) {
     }
 
-    /** 将单行或多行输入拆分为待顺序执行的非空命令行（兼容 LF / CRLF / CR）。 */
+    /**
+     * 去除单行命令中的注释（方便直接复制带说明的演示指令）：
+     * <ul>
+     *   <li>整行以 {@code #} 或 {@code //} 开头（忽略前导空白）→ 整行忽略；</li>
+     *   <li>空白字符之后出现 {@code #} 或 {@code //} → 截断该处及之后的行尾注释；</li>
+     *   <li>非空白后紧跟的 {@code #} 或 {@code //}（如 {@code https://...}、{@code C#}）保留原样。</li>
+     * </ul>
+     */
+    public static String stripCommandComment(String rawLine) {
+        if (rawLine == null) {
+            return "";
+        }
+        String normalized = rawLine.replace('\u00A0', ' ').trim();
+        if (normalized.isEmpty() || normalized.startsWith("#") || normalized.startsWith("//")) {
+            return "";
+        }
+        for (int i = 1; i < normalized.length(); i++) {
+            if (!Character.isWhitespace(normalized.charAt(i - 1))) {
+                continue;
+            }
+            char c = normalized.charAt(i);
+            if (c == '#' || (c == '/' && i + 1 < normalized.length() && normalized.charAt(i + 1) == '/')) {
+                return normalized.substring(0, i).trim();
+            }
+        }
+        return normalized;
+    }
+
+    /** 将单行或多行输入拆分为待顺序执行的非空命令行（自动排除 # / // 注释，兼容 LF / CRLF / CR）。 */
     public static List<String> parseCommands(String input) {
         if (input == null || input.isBlank()) {
             return List.of();
         }
         List<String> commands = new ArrayList<>();
         for (String raw : input.split("\\r\\n|\\n|\\r")) {
-            String trimmed = raw.trim();
-            if (!trimmed.isEmpty()) {
-                commands.add(trimmed);
+            String cleaned = stripCommandComment(raw);
+            if (!cleaned.isEmpty()) {
+                commands.add(cleaned);
             }
         }
         return List.copyOf(commands);
@@ -783,7 +811,7 @@ public class Kernel implements CPU.Host {
         synchronized (lock) {
             List<CommandExecution> out = new ArrayList<>(commands.size());
             for (String raw : commands) {
-                String line = raw == null ? "" : raw.trim();
+                String line = stripCommandComment(raw);
                 if (line.isEmpty()) {
                     continue;
                 }
@@ -1140,7 +1168,8 @@ public class Kernel implements CPU.Host {
                   change /aa/ccc ro                  （属性可用 ro/r/1、sys/s/2、normal/n/rw/4、rs/3）
                   mkdir /dd
                 提示：文件名/目录名最长 3 个字符，只允许字母和数字；路径用 / 或 \\ 分隔；
-                      支持一次输入或粘贴多行命令并顺序执行（Enter 换行，Ctrl+Enter 执行）。
+                      支持一次输入或粘贴多行命令并顺序执行（Enter 换行，Ctrl+Enter 执行）；
+                      自动忽略整行或空白后的 # / // 注释，可直接粘贴带说明的演示指令。
                 """;
     }
 }

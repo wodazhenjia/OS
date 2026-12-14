@@ -287,7 +287,45 @@ public final class FileCommandRegressionTest {
         check(k.fs().readText(k.fs().require("/m1/x")).equals("ok"), "Commands after failure still execute in order");
         check(partial.message().contains("[失败]"), "Multiline output marks failed step");
 
-        // 多行中的危险命令检测。
+        // 注释排除：整行与空白后的行尾 # / // 注释自动忽略；非空白后的 # / // 保留原样。
+        check(Kernel.parseCommands("# 整行注释\n   // 另一条注释\n\t").isEmpty(), "Comment-only script parses empty");
+        check(Kernel.parseCommands("""
+                # 演示脚本头注释
+                mkdir /cmt                     # 建目录
+                create /cmt/a hello world   // 写普通文本
+                create /cmt/b https://a.b/c # 保留网址中的 //
+                create /cmt/c C#   // 保留 C# 中的 #
+                \u00A0\u00A0type /cmt/a\u00A0# 兼容 PDF 不换行空格
+                // 尾部整行注释
+                """).equals(java.util.List.of(
+                "mkdir /cmt",
+                "create /cmt/a hello world",
+                "create /cmt/b https://a.b/c",
+                "create /cmt/c C#",
+                "type /cmt/a")), "parseCommands strips # and // comments while preserving embedded tokens");
+
+        Kernel.CommandResult commented = k.exec("""
+                # 连续复制演示命令块
+                mkdir /dd/cmt                  # 建目录
+                create /dd/cmt/a abc           # 建文本文件
+                copy /dd/cmt/a /dd/cmt/b       // 拷贝文件
+                create /dd/cmt/u https://x.y/z # 保留 URL
+                create /dd/cmt/l C#            // 保留语言名
+                type /dd/cmt/b                 # 回读 abc
+                """);
+        check(commented.ok(), "Commented multiline demo executes cleanly: " + commented.message());
+        check(k.fs().readText(k.fs().require("/dd/cmt/a")).equals("abc"), "Inline comment stripped from file content");
+        check(k.fs().readText(k.fs().require("/dd/cmt/b")).equals("abc"), "Copy with inline comment succeeds");
+        check(k.fs().readText(k.fs().require("/dd/cmt/u")).equals("https://x.y/z"), "URL // preserved inside content");
+        check(k.fs().readText(k.fs().require("/dd/cmt/l")).equals("C#"), "Embedded # preserved inside content");
+        var commentedBatch = k.execBatch(java.util.List.of("# skip", "delete /dd/cmt/a # 清理", "deldir /dd/cmt // 收尾"));
+        check(commentedBatch.size() == 2 && commentedBatch.get(0).result().ok() && commentedBatch.get(1).result().ok(),
+                "execBatch(List) also strips whole-line and inline comments");
+        check(k.fs().resolve("/dd/cmt") == null, "Commented batch cleanup succeeded");
+
+        // 多行中的危险命令检测（被注释的危险命令不应误报，带尾注的危险命令仍须拦截）。
+        check(!Kernel.isDestructiveCommand("# format\n// fdisk delete data\n  # deldir /"), "Commented destructive commands are ignored");
+        check(Kernel.isDestructiveCommand("format # 格式化当前分区"), "Destructive command with inline comment still detected");
         check(Kernel.isDestructiveCommand("mkdir /a\nformat\ncreate /b hi"), "Detects format in multiline script");
         check(Kernel.isDestructiveCommand("mkdir /a\r\nfdisk delete data"), "Detects fdisk delete in multiline script");
         check(Kernel.isDestructiveCommand("dir\ndeldir /"), "Detects deldir / in multiline script");

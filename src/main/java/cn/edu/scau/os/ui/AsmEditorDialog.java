@@ -221,20 +221,22 @@ public class AsmEditorDialog extends JDialog implements DocumentListener {
     // ==================================================================
 
     private JPanel buildTop() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        JPanel panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setBorder(BorderFactory.createTitledBorder(
                 "保存位置：3 个字符以内的主名 + 1 个字符扩展名（例如 /bin/new.e）"));
 
-        panel.add(new JLabel("路径："));
+        JPanel controlRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        controlRow.add(new JLabel("路径："));
         pathField.setFont(MONO);
-        panel.add(pathField);
+        controlRow.add(pathField);
 
         JButton browse = new JButton("已存在目录…");
         browse.addActionListener(e -> chooseDirectory());
-        panel.add(browse);
+        controlRow.add(browse);
 
-        panel.add(Box.createHorizontalStrut(8));
-        panel.add(new JLabel("常用目录："));
+        controlRow.add(Box.createHorizontalStrut(8));
+        controlRow.add(new JLabel("常用目录："));
         dirBox.addActionListener(e -> {
             String dir = (String) dirBox.getSelectedItem();
             if (dir != null) {
@@ -242,16 +244,25 @@ public class AsmEditorDialog extends JDialog implements DocumentListener {
                 pathField.requestFocusInWindow();
             }
         });
-        panel.add(dirBox);
+        controlRow.add(dirBox);
 
         JButton example = new JButton("示例 ▾");
         example.addActionListener(e -> showExamples(example));
-        panel.add(example);
+        controlRow.add(example);
 
-        JLabel hint = new JLabel("（源码自动存档，重启后自动载回；保存后可用 run 命令创建进程运行）");
+        JPanel archiveRow = new JPanel(new BorderLayout());
+        archiveRow.setBorder(BorderFactory.createEmptyBorder(0, 6, 2, 6));
+        archiveRow.add(sourceFileLabel, BorderLayout.CENTER);
+
+        JPanel hintRow = new JPanel(new BorderLayout());
+        hintRow.setBorder(BorderFactory.createEmptyBorder(0, 6, 4, 6));
+        JLabel hint = new JLabel("源码自动存档，重启后自动载回；保存后可用 run 命令创建进程运行。");
         hint.setForeground(Color.GRAY);
-        panel.add(hint);
-        panel.add(sourceFileLabel);
+        hintRow.add(hint, BorderLayout.CENTER);
+
+        panel.add(controlRow);
+        panel.add(archiveRow);
+        panel.add(hintRow);
         return panel;
     }
 
@@ -489,10 +500,13 @@ public class AsmEditorDialog extends JDialog implements DocumentListener {
         Path file = resolveSourceFile();
         if (file == null) {
             sourceFileLabel.setText("（无源码存档，源码不跨次启动保留）");
+            sourceFileLabel.setToolTipText(null);
             sourceFileLabel.setForeground(new Color(0xB0, 0x1B, 0x1B));
             return;
         }
-        sourceFileLabel.setText("源码存档 → " + file.toAbsolutePath());
+        String text = "源码存档 → " + file.toAbsolutePath();
+        sourceFileLabel.setText(text);
+        sourceFileLabel.setToolTipText(text);
         sourceFileLabel.setForeground(new Color(0x1B, 0x6B, 0x2A));
     }
 

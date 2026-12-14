@@ -405,7 +405,7 @@ public class MainFrame extends JFrame {
 
         JScrollPane logScroll = new JScrollPane(cmdLog);
         logScroll.setBorder(titled("运行日志（命令结果 + 内核事件）"));
-        logScroll.setPreferredSize(new Dimension(900, 80));
+        logScroll.setPreferredSize(new Dimension(900, 200));
 
         south.add(north, BorderLayout.NORTH);
         south.add(logScroll, BorderLayout.CENTER);
